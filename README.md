@@ -22,7 +22,7 @@ The skill:
 The automated session lasts until Proton expires or revokes it. You then run
 the setup command once more and sign in again.
 
-## Instructions that an 80 IQ idiot could follow
+## Simple installation instructions
 
 You need a Mac, Codex, Git, and Node.js 20 or newer.
 

@@ -63,6 +63,20 @@ async function humanType(page, value, minimumDelay = 65, maximumDelay = 135) {
   }
 }
 
+export function normalizeEditorText(value) {
+  return String(value)
+    .replace(/\r\n?/g, "\n")
+    .replace(/\u00a0/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+}
+
+export function assertExactEditorBody(actual, expected) {
+  if (normalizeEditorText(actual) !== normalizeEditorText(expected)) {
+    fail("Composer contains unexpected text or an automatic footer.");
+  }
+}
+
 async function runStep(name, action) {
   progress(`${name}: started`);
   let timer;
@@ -335,7 +349,7 @@ async function fillSubject(page, subject) {
   await humanPause(500, 900);
 }
 
-async function fillBody(page, body) {
+async function locateBodyEditor(page) {
   const iframe = await visibleHandle(page, ['iframe[data-testid="rooster-iframe"]']);
   if (iframe) {
     const frame = await iframe.contentFrame();
@@ -345,11 +359,7 @@ async function fillBody(page, body) {
       { visible: true, timeout: ACTION_TIMEOUT_MS }
     );
     if (!editor) fail("Could not find Proton's message editor inside its frame.");
-    await editor.click();
-    await humanPause(450, 900);
-    await humanType(page, body, 45, 105);
-    await humanPause(900, 1500);
-    return;
+    return editor;
   }
 
   const element = await visibleHandle(page, [
@@ -359,10 +369,30 @@ async function fillBody(page, body) {
     '[contenteditable="true"]',
   ]);
   if (!element) fail("Could not find Proton's message body.");
-  await element.click();
-  await humanPause(450, 900);
+  return element;
+}
+
+async function readEditorText(editor) {
+  return editor.evaluate((element) => element.innerText || element.textContent || "");
+}
+
+async function verifyExactBody(page, body) {
+  const editor = await locateBodyEditor(page);
+  assertExactEditorBody(await readEditorText(editor), body);
+}
+
+async function fillBody(page, body) {
+  const editor = await locateBodyEditor(page);
+  await editor.click();
+  await humanPause(350, 700);
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Backspace");
+  await humanPause(350, 700);
+  assertExactEditorBody(await readEditorText(editor), "");
   await humanType(page, body, 45, 105);
+  await humanPause(450, 900);
   await humanPause(900, 1500);
+  assertExactEditorBody(await readEditorText(editor), body);
 }
 
 async function clickSend(page) {
@@ -416,7 +446,9 @@ async function send(options) {
     await runStep("fill recipients", () => typeRecipients(page, options.to));
     await runStep("fill subject", () => fillSubject(page, options.subject));
     await runStep("fill body", () => fillBody(page, options.body));
+    await runStep("verify exact body", () => verifyExactBody(page, options.body));
     await runStep("send message", async () => {
+      if (!isProtonUrl(page.url())) fail("Composer left Proton before Send.");
       await clickSend(page);
       await page.waitForFunction(
         () => /message sent/i.test(document.body?.innerText || ""),

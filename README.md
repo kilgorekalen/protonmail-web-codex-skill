@@ -14,6 +14,8 @@ The skill:
 
 - keeps Proton in a dedicated browser profile;
 - types and sends messages through the Proton web interface;
+- removes Proton's preloaded composer signature/footer before typing;
+- refuses to send if the composer contains anything beyond the requested body;
 - supports one or multiple recipients;
 - verifies the message in the Sent folder;
 - records a small local send ledger without storing message bodies; and

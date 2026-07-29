@@ -6,6 +6,8 @@ import {
   parseArgs,
   playSentSound,
   SENT_SOUND_PATH,
+  assertExactEditorBody,
+  normalizeEditorText,
 } from "./protonmail_web.mjs";
 
 test("runtime URL boundary accepts only HTTPS Proton origins", () => {
@@ -48,4 +50,20 @@ test("successful sends invoke the built-in macOS sent sound", async () => {
   assert.deepEqual(calls, [
     ["/usr/bin/afplay", [SENT_SOUND_PATH], { timeout: 5000 }],
   ]);
+});
+
+test("editor text normalization keeps meaningful content", () => {
+  assert.equal(normalizeEditorText("  Hello\r\nworld\u00a0  "), "Hello\nworld");
+});
+
+test("automatic footer content blocks the send", () => {
+  assert.doesNotThrow(() => assertExactEditorBody("This is a test.", "This is a test."));
+  assert.throws(
+    () =>
+      assertExactEditorBody(
+        "This is a test.\n\nSent with Proton Mail",
+        "This is a test."
+      ),
+    /automatic footer/
+  );
 });

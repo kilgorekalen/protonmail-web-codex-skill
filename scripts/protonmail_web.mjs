@@ -479,7 +479,7 @@ async function countMatchingSentRows(page, options) {
         normalizedRecipients.every((recipient) => rowText.includes(recipient))
       );
     }).length;
-  }, options);
+  }, { subject: options.subject, recipients: options.to });
 }
 
 async function openSentFolder(page, accountPrefix) {
@@ -499,29 +499,34 @@ async function openSentFolder(page, accountPrefix) {
 
 async function createSentBaseline(browser, sourcePage, options) {
   const page = await browser.newPage();
-  page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-  await configureRuntimeBoundary(page, false);
-  await page.setBypassServiceWorker(true);
-  await page.setCacheEnabled(false);
-  const accountPrefix = accountPrefixFromPage(sourcePage);
-  await openSentFolder(page, accountPrefix);
-  const count = await countMatchingSentRows(page, options);
-  return { page, accountPrefix, count };
+  try {
+    page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+    await configureRuntimeBoundary(page, false);
+    const accountPrefix = accountPrefixFromPage(sourcePage);
+    await openSentFolder(page, accountPrefix);
+    const count = await countMatchingSentRows(page, options);
+    return { accountPrefix, count };
+  } finally {
+    await page.close().catch(() => {});
+  }
 }
 
-async function reconcileSentFolder(baseline, options) {
+async function reconcileSentFolder(page, baseline, options) {
   const deadline = Date.now() + RECONCILE_TIMEOUT_MS;
   let attempt = 0;
+  await openSentFolder(page, baseline.accountPrefix);
   while (Date.now() < deadline) {
     attempt += 1;
-    const remaining = Math.max(1000, deadline - Date.now());
-    await baseline.page
-      .reload({
-        waitUntil: "domcontentloaded",
-        timeout: Math.min(ACTION_TIMEOUT_MS, remaining),
-      })
-      .catch((error) => progress(`Sent refresh ${attempt} did not settle: ${error.message}`));
-    const count = await countMatchingSentRows(baseline.page, options).catch(() => baseline.count);
+    if (attempt > 1) {
+      const remaining = Math.max(1000, deadline - Date.now());
+      await page
+        .reload({
+          waitUntil: "domcontentloaded",
+          timeout: Math.min(ACTION_TIMEOUT_MS, remaining),
+        })
+        .catch((error) => progress(`Sent refresh ${attempt} did not settle: ${error.message}`));
+    }
+    const count = await countMatchingSentRows(page, options).catch(() => baseline.count);
     if (count > baseline.count) return { attempt, count };
     progress(`Sent reconciliation attempt ${attempt}: no new matching row yet`);
     await new Promise((resolve) =>
@@ -589,7 +594,7 @@ async function send(options) {
     });
     const reconciliation = await runStep(
       "reconcile sent folder",
-      () => reconcileSentFolder(baseline, options),
+      () => reconcileSentFolder(page, baseline, options),
       RECONCILE_TIMEOUT_MS + 10 * 1000
     );
     record.outcome = "sent";

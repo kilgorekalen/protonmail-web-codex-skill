@@ -1,0 +1,4 @@
+interface:
+  display_name: "Proton Mail Web"
+  short_description: "Use a dedicated Proton web session for autonomous mail"
+  default_prompt: "Use $protonmail-web to send mail through my dedicated Proton web session."

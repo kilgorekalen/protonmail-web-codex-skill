@@ -1,0 +1,17 @@
+{
+  "name": "protonmail-web-codex-skill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A macOS Codex skill for autonomous email through free Proton Mail web accounts.",
+  "type": "module",
+  "scripts": {
+    "check": "node --check scripts/protonmail_web.mjs",
+    "test": "node --test scripts/protonmail_web.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "puppeteer": "25.4.0"
+  }
+}

@@ -1,0 +1,14 @@
+.DS_Store
+.env
+.env.*
+*.log
+node_modules/
+
+# Never commit authentication state or message history.
+profile/
+session.json
+send-ledger.jsonl
+Cookies
+Local Storage/
+IndexedDB/
+Service Worker/

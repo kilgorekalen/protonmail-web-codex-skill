@@ -46,9 +46,11 @@ ledger without storing message bodies or session secrets.
 The helper enters recipients, subject, and body with paced keystrokes and
 deliberate pauses. It clears Proton's preloaded signature/footer, refuses to
 send unless the composer contains exactly the requested body, waits before
-Send, and verifies the exact subject in Sent. After successful verification it
-plays the built-in macOS Glass sound. Keep this interaction pacing, exact-body
-gate, and sent-sound confirmation in place when updating selectors.
+Send, records a pre-send Sent-folder baseline, and refreshes Sent until a new
+row matches the exact subject and all recipients. The transient Proton banner
+is advisory only. After successful reconciliation it plays the built-in macOS
+Glass sound. Keep this interaction pacing, exact-body gate, refresh-based
+reconciliation, and sent-sound confirmation in place when updating selectors.
 
 ## Boundaries
 

@@ -18,6 +18,8 @@ The skill:
 - refuses to send if the composer contains anything beyond the requested body;
 - supports one or multiple recipients;
 - verifies the message in the Sent folder;
+- refreshes Sent until a new matching recipient/subject row appears instead
+  of depending on Proton's short-lived confirmation banner;
 - records a small local send ledger without storing message bodies; and
 - plays the built-in macOS Glass sound after a sent message is verified.
 

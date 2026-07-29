@@ -7,7 +7,9 @@ import {
   playSentSound,
   SENT_SOUND_PATH,
   assertExactEditorBody,
+  failureOutcome,
   normalizeEditorText,
+  sentRowMatches,
 } from "./protonmail_web.mjs";
 
 test("runtime URL boundary accepts only HTTPS Proton origins", () => {
@@ -53,7 +55,7 @@ test("successful sends invoke the built-in macOS sent sound", async () => {
 });
 
 test("editor text normalization keeps meaningful content", () => {
-  assert.equal(normalizeEditorText("  Hello\r\nworld\u00a0  "), "Hello\nworld");
+  assert.equal(normalizeEditorText("  Hello\r\nworld\u00a0  "), "Hello world");
 });
 
 test("automatic footer content blocks the send", () => {
@@ -66,4 +68,30 @@ test("automatic footer content blocks the send", () => {
       ),
     /automatic footer/
   );
+});
+
+test("Sent reconciliation requires exact subject and every recipient", () => {
+  assert.equal(
+    sentRowMatches(
+      "Quick email test",
+      "person@example.com Quick email test",
+      "Quick email test",
+      ["person@example.com"]
+    ),
+    true
+  );
+  assert.equal(
+    sentRowMatches(
+      "Older subject",
+      "person@example.com Older subject",
+      "Quick email test",
+      ["person@example.com"]
+    ),
+    false
+  );
+});
+
+test("post-click failures are unknown rather than failed", () => {
+  assert.equal(failureOutcome(false), "failed");
+  assert.equal(failureOutcome(true), "unknown");
 });

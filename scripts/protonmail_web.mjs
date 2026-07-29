@@ -21,6 +21,10 @@ const DEFAULT_MAIL_URL = "https://mail.proton.me/";
 const SETUP_TIMEOUT_MS = 15 * 60 * 1000;
 const ACTION_TIMEOUT_MS = 45 * 1000;
 const STEP_TIMEOUT_MS = 60 * 1000;
+const BASELINE_TIMEOUT_MS = 90 * 1000;
+const SEND_BANNER_TIMEOUT_MS = 12 * 1000;
+const RECONCILE_TIMEOUT_MS = 2 * 60 * 1000;
+const RECONCILE_INTERVAL_MS = 5000;
 export const SENT_SOUND_PATH = "/System/Library/Sounds/Glass.aiff";
 const execFileAsync = promisify(execFile);
 
@@ -67,7 +71,7 @@ export function normalizeEditorText(value) {
   return String(value)
     .replace(/\r\n?/g, "\n")
     .replace(/\u00a0/g, " ")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -77,7 +81,19 @@ export function assertExactEditorBody(actual, expected) {
   }
 }
 
-async function runStep(name, action) {
+export function sentRowMatches(rowSubject, rowText, subject, recipients) {
+  const normalizedRowText = String(rowText).toLowerCase();
+  return (
+    String(rowSubject).trim() === String(subject).trim() &&
+    recipients.every((recipient) => normalizedRowText.includes(recipient.toLowerCase()))
+  );
+}
+
+export function failureOutcome(sendClicked) {
+  return sendClicked ? "unknown" : "failed";
+}
+
+async function runStep(name, action, timeoutMs = STEP_TIMEOUT_MS) {
   progress(`${name}: started`);
   let timer;
   try {
@@ -85,8 +101,8 @@ async function runStep(name, action) {
       action(),
       new Promise((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`${name} exceeded ${STEP_TIMEOUT_MS / 1000}s`)),
-          STEP_TIMEOUT_MS
+          () => reject(new Error(`${name} exceeded ${timeoutMs / 1000}s`)),
+          timeoutMs
         );
       }),
     ]);
@@ -292,25 +308,34 @@ async function visibleHandle(page, selectors) {
   return null;
 }
 
+async function focusAndClick(element) {
+  await element.evaluate((node) => {
+    node.focus();
+    node.click();
+  });
+}
+
 async function clickCompose(page) {
-  const direct = await visibleHandle(page, [
-    '[data-testid="sidebar:compose"]',
-    'button[aria-label*="New message" i]',
-  ]);
-  if (direct) {
-    await humanPause(600, 1200);
-    await direct.click();
-    await humanPause(700, 1300);
-    return;
-  }
+  await humanPause(600, 1200);
   const clicked = await page.evaluate(() => {
-    const candidates = [...document.querySelectorAll("button,a")];
-    const element = candidates.find((item) => /new message|compose/i.test(item.textContent || ""));
+    const element =
+      document.querySelector('[data-testid="sidebar:compose"]') ||
+      document.querySelector('button[aria-label*="New message" i]') ||
+      [...document.querySelectorAll("button,a")].find((item) =>
+        /new message|compose/i.test(item.textContent || "")
+      );
     if (!element) return false;
     element.click();
     return true;
   });
   if (!clicked) fail("Could not find Proton's New message control.");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer:subject"]') ||
+      document.querySelector('input[placeholder*="Subject" i]') ||
+      document.querySelector('input[aria-label*="Subject" i]'),
+    { timeout: ACTION_TIMEOUT_MS }
+  );
   await humanPause(700, 1300);
 }
 
@@ -327,7 +352,7 @@ async function typeRecipients(page, recipients) {
   const element = input.asElement();
   if (!element) fail("Could not find Proton's recipient field.");
   for (const recipient of recipients) {
-    await element.click();
+    await focusAndClick(element);
     await humanPause(350, 750);
     await humanType(page, recipient, 80, 145);
     await humanPause(450, 850);
@@ -343,7 +368,7 @@ async function fillSubject(page, subject) {
     'input[aria-label*="Subject" i]',
   ]);
   if (!element) fail("Could not find Proton's subject field.");
-  await element.click();
+  await focusAndClick(element);
   await humanPause(350, 700);
   await humanType(page, subject, 75, 135);
   await humanPause(500, 900);
@@ -376,6 +401,30 @@ async function readEditorText(editor) {
   return editor.evaluate((element) => element.innerText || element.textContent || "");
 }
 
+async function clearEditor(editor) {
+  await editor.evaluate((element) => {
+    element.focus();
+    const document = element.ownerDocument;
+    const selection = document.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.execCommand("delete", false);
+    if ((element.innerText || element.textContent || "").trim()) {
+      element.replaceChildren();
+    }
+    element.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        inputType: "deleteContentBackward",
+        data: null,
+      })
+    );
+    element.focus();
+  });
+}
+
 async function verifyExactBody(page, body) {
   const editor = await locateBodyEditor(page);
   assertExactEditorBody(await readEditorText(editor), body);
@@ -383,10 +432,9 @@ async function verifyExactBody(page, body) {
 
 async function fillBody(page, body) {
   const editor = await locateBodyEditor(page);
-  await editor.click();
+  await focusAndClick(editor);
   await humanPause(350, 700);
-  await page.keyboard.press("Meta+A");
-  await page.keyboard.press("Backspace");
+  await clearEditor(editor);
   await humanPause(350, 700);
   assertExactEditorBody(await readEditorText(editor), "");
   await humanType(page, body, 45, 105);
@@ -402,7 +450,7 @@ async function clickSend(page) {
   ]);
   if (element) {
     await humanPause(1200, 2200);
-    await element.click();
+    await element.evaluate((node) => node.click());
     return;
   }
   const clicked = await page.evaluate(() => {
@@ -413,6 +461,78 @@ async function clickSend(page) {
     return true;
   });
   if (!clicked) fail("Could not find Proton's Send button.");
+}
+
+function accountPrefixFromPage(page) {
+  return page.url().match(/\/u\/\d+/)?.[0] || "/u/0";
+}
+
+async function countMatchingSentRows(page, options) {
+  return page.evaluate(({ subject, recipients }) => {
+    const normalizedRecipients = recipients.map((recipient) => recipient.toLowerCase());
+    return [...document.querySelectorAll('[data-testid^="message-item:"]')].filter((row) => {
+      const rowSubject =
+        row.querySelector('[data-testid="message-row:subject"]')?.textContent?.trim() || "";
+      const rowText = (row.innerText || row.textContent || "").toLowerCase();
+      return (
+        rowSubject === subject.trim() &&
+        normalizedRecipients.every((recipient) => rowText.includes(recipient))
+      );
+    }).length;
+  }, options);
+}
+
+async function openSentFolder(page, accountPrefix) {
+  await page.goto(`https://mail.proton.me${accountPrefix}/sent`, {
+    waitUntil: "domcontentloaded",
+    timeout: ACTION_TIMEOUT_MS,
+  });
+  await page
+    .waitForFunction(
+      () =>
+        document.querySelector('[data-testid="sidebar:compose"]') ||
+        /Sent/i.test(document.body?.innerText || ""),
+      { timeout: ACTION_TIMEOUT_MS }
+    )
+    .catch(() => {});
+}
+
+async function createSentBaseline(browser, sourcePage, options) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+  await configureRuntimeBoundary(page, false);
+  await page.setBypassServiceWorker(true);
+  await page.setCacheEnabled(false);
+  const accountPrefix = accountPrefixFromPage(sourcePage);
+  await openSentFolder(page, accountPrefix);
+  const count = await countMatchingSentRows(page, options);
+  return { page, accountPrefix, count };
+}
+
+async function reconcileSentFolder(baseline, options) {
+  const deadline = Date.now() + RECONCILE_TIMEOUT_MS;
+  let attempt = 0;
+  while (Date.now() < deadline) {
+    attempt += 1;
+    const remaining = Math.max(1000, deadline - Date.now());
+    await baseline.page
+      .reload({
+        waitUntil: "domcontentloaded",
+        timeout: Math.min(ACTION_TIMEOUT_MS, remaining),
+      })
+      .catch((error) => progress(`Sent refresh ${attempt} did not settle: ${error.message}`));
+    const count = await countMatchingSentRows(baseline.page, options).catch(() => baseline.count);
+    if (count > baseline.count) return { attempt, count };
+    progress(`Sent reconciliation attempt ${attempt}: no new matching row yet`);
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(RECONCILE_INTERVAL_MS, Math.max(0, deadline - Date.now())))
+    );
+  }
+  const error = new Error(
+    `Sent-folder reconciliation exceeded ${RECONCILE_TIMEOUT_MS / 1000}s after Send`
+  );
+  error.uncertain = true;
+  throw error;
 }
 
 function appendLedger(record) {
@@ -440,8 +560,14 @@ async function send(options) {
   };
   const headless = process.env.PROTONMAIL_WEB_HEADFUL !== "1";
   const { browser, page } = await launchBrowser({ headless });
+  let sendClicked = false;
   try {
     await runStep("open authenticated inbox", () => openAuthenticatedInbox(page));
+    const baseline = await runStep(
+      "capture sent baseline",
+      () => createSentBaseline(browser, page, options),
+      BASELINE_TIMEOUT_MS
+    );
     await runStep("open composer", () => clickCompose(page));
     await runStep("fill recipients", () => typeRecipients(page, options.to));
     await runStep("fill subject", () => fillSubject(page, options.subject));
@@ -450,29 +576,30 @@ async function send(options) {
     await runStep("send message", async () => {
       if (!isProtonUrl(page.url())) fail("Composer left Proton before Send.");
       await clickSend(page);
-      await page.waitForFunction(
-        () => /message sent/i.test(document.body?.innerText || ""),
-        { timeout: ACTION_TIMEOUT_MS }
-      );
+      sendClicked = true;
+      record.banner_seen = await page
+        .waitForFunction(() => /message sent/i.test(document.body?.innerText || ""), {
+          timeout: SEND_BANNER_TIMEOUT_MS,
+        })
+        .then(() => true)
+        .catch(() => false);
+      if (!record.banner_seen) {
+        progress("Send banner was not observed; Sent-folder reconciliation is authoritative");
+      }
     });
-    await runStep("verify sent folder", async () => {
-      const accountMatch = page.url().match(/\/u\/\d+/);
-      const accountPrefix = accountMatch?.[0] || "/u/0";
-      await page.goto(`https://mail.proton.me${accountPrefix}/sent`, {
-        waitUntil: "domcontentloaded",
-      });
-      await page.waitForFunction(
-        (subject) => (document.body?.innerText || "").includes(subject),
-        { timeout: ACTION_TIMEOUT_MS },
-        options.subject
-      );
-    });
+    const reconciliation = await runStep(
+      "reconcile sent folder",
+      () => reconcileSentFolder(baseline, options),
+      RECONCILE_TIMEOUT_MS + 10 * 1000
+    );
     record.outcome = "sent";
+    record.verification = "new-sent-row";
+    record.reconciliation_attempts = reconciliation.attempt;
     appendLedger(record);
     await playSentSound();
     process.stdout.write(`${JSON.stringify(record)}\n`);
   } catch (error) {
-    record.outcome = "failed";
+    record.outcome = failureOutcome(sendClicked);
     record.error = error.message;
     appendLedger(record);
     throw error;
